@@ -28,9 +28,9 @@
     "@api2aux/semantic-analysis": "workspace:*",
     "@api2aux/tool-definition-builder": "workspace:*",
     "@api2aux/workflow-inference": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.26.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@api2aux/api-invoke": "workspace:*",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "tsup": "^8.5.1",
