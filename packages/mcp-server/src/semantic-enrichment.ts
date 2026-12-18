@@ -196,7 +196,7 @@ async function describeResponseFields(
     })
 
     if (!response.ok) {
-      console.debug(`[api2aux-mcp] Sample fetch returned ${response.status} for ${url}, skipping enrichment`)
+      console.error(`[api2aux-mcp] Sample fetch returned ${response.status} for ${url}, skipping enrichment`)
       return null
     }
 

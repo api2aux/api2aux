@@ -4,7 +4,7 @@ import { getAllProviders, getProvider } from '../../services/llm/providers/regis
 import type { ProviderId } from '../../services/llm/types'
 
 export function ChatSettings() {
-  const { config, setConfig, apiCacheEnabled, setApiCacheEnabled, apiCache, clearApiCache } = useChatStore()
+  const { config, setConfig, rememberApiKey, setRememberApiKey, apiCacheEnabled, setApiCacheEnabled, apiCache, clearApiCache } = useChatStore()
   const [showKey, setShowKey] = useState(false)
 
   const allProviders = getAllProviders()
@@ -72,6 +72,15 @@ export function ChatSettings() {
             {showKey ? 'Hide' : 'Show'}
           </button>
         </div>
+        <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer mt-1.5">
+          <input
+            type="checkbox"
+            checked={rememberApiKey}
+            onChange={(e) => setRememberApiKey(e.target.checked)}
+            className="rounded border-border"
+          />
+          Remember key on this device (otherwise it is kept for this tab only)
+        </label>
         {currentProvider?.keyHelpUrl && (
           <p className="text-xs text-muted-foreground mt-1">
             Get a key at{' '}

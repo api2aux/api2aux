@@ -20,6 +20,7 @@ import { fetchWithAuth, credentialToAuth } from '../services/api/fetcher'
 import { executeOperation } from '@api2aux/api-invoke'
 import { proxy } from '../services/api/proxy'
 import { useAuthStore } from '../store/authStore'
+import { isWriteOperation } from '../services/llm/writeGuard'
 import type { UIMessage, ApiCallEntry, LlmCallEntry } from '../services/llm/types'
 import { updateMainView, scrollToResponseData } from '../utils/chatViewHelpers'
 
@@ -96,6 +97,8 @@ function autoSelectTab(data: unknown, responseText: string) {
 
 // ── Tool executor (app-specific, injected into engine) ──
 
+const DECLINED_MESSAGE = 'The user declined this action, so it was not executed. Do not retry it.'
+
 /** Filter args to only include params that exist in the URL (prevents LLM hallucinated params). */
 function filterToKnownParams(args: Record<string, unknown>, apiUrl: string): Record<string, unknown> {
   try {
@@ -122,7 +125,7 @@ function buildCacheKey(toolName: string, args: Record<string, unknown>): string 
   return `${toolName}::${JSON.stringify(sortedArgs)}`
 }
 
-function createToolExecutor(apiUrl: string): ToolExecutorFn {
+export function createToolExecutor(apiUrl: string): ToolExecutorFn {
   const execute = async (toolName: string, args: Record<string, unknown>): Promise<unknown> => {
     let parsedUrl: URL
     try {
@@ -175,6 +178,17 @@ function createToolExecutor(apiUrl: string): ToolExecutorFn {
       }
 
       const effectiveBase = getEffectiveBaseUrl()
+      if (isWriteOperation(operation, parsedSpec.specFormat)) {
+        const approved = await useChatStore.getState().requestWriteApproval({
+          method: operation.method,
+          // Show the real target: fill in path parameters where the model provided them
+          url: `${effectiveBase}${operation.path.replace(/\{(\w+)\}/g, (m, k: string) => (k in execArgs ? String(execArgs[k]) : m))}`,
+          args: execArgs,
+        })
+        if (!approved) {
+          throw new Error(DECLINED_MESSAGE)
+        }
+      }
       const credential = useAuthStore.getState().getActiveCredential(effectiveBase)
       const result = await executeOperation(effectiveBase, operation, execArgs, {
         auth: credential ? credentialToAuth(credential) : undefined,
@@ -192,7 +206,11 @@ function createToolExecutor(apiUrl: string): ToolExecutorFn {
     const { apiCacheEnabled, apiCache, addCallLogEntry } = useChatStore.getState()
     const cacheKey = buildCacheKey(toolName, args)
 
-    if (apiCacheEnabled) {
+    const spec = useAppStore.getState().parsedSpec
+    const operation = spec?.operations.find(op => generateToolName(op) === toolName)
+    const isWrite = !!operation && isWriteOperation(operation, spec?.specFormat)
+
+    if (apiCacheEnabled && !isWrite) {
       const cached = apiCache.get(cacheKey)
       if (cached !== undefined) {
         addCallLogEntry({ type: 'api', toolName, args, status: 'cached', response: cached, durationMs: 0, timestamp: Date.now() } satisfies ApiCallEntry)
@@ -205,13 +223,16 @@ function createToolExecutor(apiUrl: string): ToolExecutorFn {
       const result = await execute(toolName, args)
       const durationMs = Date.now() - t0
       addCallLogEntry({ type: 'api', toolName, args, status: 'success', response: result, durationMs, timestamp: Date.now() } satisfies ApiCallEntry)
-      if (apiCacheEnabled) {
+      if (apiCacheEnabled && !isWrite) {
         useChatStore.getState().apiCache.set(cacheKey, result)
       }
       return result
     } catch (err) {
       addCallLogEntry({ type: 'api', toolName, args, status: 'error', error: err instanceof Error ? err.message : String(err), durationMs: Date.now() - t0, timestamp: Date.now() } satisfies ApiCallEntry)
       throw err
+    } finally {
+      // A write (even a failed one) may have changed what earlier reads returned
+      if (isWrite) useChatStore.getState().clearApiCache()
     }
   }
 }
@@ -302,6 +323,7 @@ export function useChat() {
   }, [url, context, llmFn, llmTextFn])
 
   const clearMessages = useCallback(() => {
+    useChatStore.getState().resolvePendingWrite(false)
     storeClearMessages()
     engineRef.current?.clearHistory()
     useChatStore.getState().clearCallLog()
@@ -356,6 +378,7 @@ export function useChat() {
     setSending(true)
     let streamedText = ''
     let mainPanelUpdated = false
+    let declined = false
 
     try {
       const result = await engine.sendMessage(text.trim(), (event: ChatEngineEvent) => {
@@ -384,6 +407,7 @@ export function useChat() {
             break
 
           case ChatEventType.ToolCallError:
+            if (event.error === DECLINED_MESSAGE) declined = true
             updateMessage(assistantId, {
               text: `${event.toolName} failed: ${event.error}`,
               loading: false,
@@ -421,7 +445,8 @@ export function useChat() {
       const structuredUsable = hasUsableStructuredData(result.structured)
 
       updateMessage(assistantId, {
-        text: result.text,
+        // With no results the engine answers "no data", which misreads a cancellation
+        text: declined && result.toolResults.length === 0 ? 'Cancelled. Nothing was executed.' : result.text,
         loading: false,
         ...(result.toolResults.length > 0 ? { toolResults: result.toolResults } : {}),
         ...(structuredUsable ? { structured: result.structured } : {}),

@@ -5,14 +5,12 @@ import { useAppStore } from '../store/appStore'
 import { useAuthStore } from '../store/authStore'
 import { parseUrlParameters } from '../services/urlParser/parser'
 import { deployAsMcpServer, findExistingDeployment, isMcpWorkerConfigured } from '../services/mcp/deploy'
-import type { Credential } from '../types/auth'
+import { generateExportConfig, buildAuthArgs, type ExportFormat } from '../services/mcp/exportConfig'
 import type { Operation } from '@api2aux/semantic-analysis'
 import { generateToolName, generateToolDefinitions } from '@api2aux/tool-definition-builder'
 import type { UnifiedToolDefinition } from '@api2aux/tool-definition-builder'
 import { useWorkflowAnalysis } from '../hooks/useWorkflowAnalysis'
 import { methodColorClass } from '../lib/method-colors'
-
-type ExportFormat = 'claude-desktop' | 'claude-code' | 'cli'
 
 interface MCPExportDialogProps {
   open: boolean
@@ -46,27 +44,6 @@ function deriveServerName(url: string): string {
 
 function operationToolName(op: Operation): string {
   return generateToolName(op)
-}
-
-function getMcpCommand(): { command: string; pkg: string } {
-  if (import.meta.env.DEV) {
-    return { command: 'node', pkg: 'packages/mcp-server/dist/cli.js' }
-  }
-  return { command: 'npx', pkg: '@api2aux/mcp-server' }
-}
-
-function buildAuthArgs(cred: Credential | null): string[] {
-  if (!cred) return []
-  switch (cred.type) {
-    case 'bearer':
-      return ['--token', cred.token]
-    case 'apiKey':
-      return ['--header', `${cred.headerName}: ${cred.value}`]
-    case 'queryParam':
-      return ['--api-key', `${cred.paramName}=${cred.value}`]
-    default:
-      return []
-  }
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -182,30 +159,12 @@ function getResponseFieldDescriptions(
   return fields.slice(0, 16)
 }
 
-function generateExportConfig(format: ExportFormat, apiUrl: string, name: string, authArgs: string[]): string {
-  const { command, pkg } = getMcpCommand()
-  const allArgs = [pkg, '--api', apiUrl, '--name', name, ...authArgs]
-
-  if (format === 'cli') {
-    return `${command} ${pkg} --api "${apiUrl}" --name ${name}${authArgs.length ? ' ' + authArgs.join(' ') : ''}`
-  }
-
-  const config = {
-    [name]: {
-      command,
-      args: allArgs,
-    },
-  }
-
-  return JSON.stringify(config, null, 2)
-}
-
 function getInstructions(format: ExportFormat): string {
   switch (format) {
     case 'claude-desktop':
       return 'Add to "mcpServers" in ~/Library/Application Support/Claude/claude_desktop_config.json, then restart Claude Desktop.'
     case 'claude-code':
-      return 'Add to "mcpServers" in ~/.claude.json or your project .claude/settings.json.'
+      return 'Add to "mcpServers" in ~/.claude.json or your project .mcp.json.'
     case 'cli':
       return 'Run this command to start the MCP server directly.'
   }
@@ -317,7 +276,13 @@ export function MCPExportDialog({ open, onClose }: MCPExportDialogProps) {
     }
   }
 
-  const exportConfigText = generateExportConfig(format, url, toolInfo.serverName, toolInfo.authArgs)
+  const exportConfigText = generateExportConfig({
+    format,
+    apiUrl: url,
+    specFormat: parsedSpec?.specFormat,
+    name: toolInfo.serverName,
+    authArgs: toolInfo.authArgs,
+  })
   const instructions = getInstructions(format)
 
   const handleDeploy = async () => {

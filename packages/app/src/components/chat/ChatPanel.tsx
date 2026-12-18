@@ -6,6 +6,7 @@ import { useAppStore } from '../../store/appStore'
 import { ChatMessage } from './ChatMessage'
 import { ChatInput } from './ChatInput'
 import { ChatSettings } from './ChatSettings'
+import { WriteApproval } from './WriteApproval'
 
 export function ChatPanel() {
   const { setOpen, chatApiUrl } = useChatStore()
@@ -169,6 +170,8 @@ export function ChatPanel() {
       {showContext && (
         <ContextDialog history={llmHistory} callLog={callLog} onClose={() => setShowContext(false)} />
       )}
+
+      <WriteApproval />
 
       {/* Input */}
       <ChatInput
